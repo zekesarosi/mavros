@@ -39,8 +39,8 @@ using namespace std::placeholders;      // NOLINT
 
 //! Gauss to Tesla coeff
 static constexpr double GAUSS_TO_TESLA = 1.0e-4;
-//! millTesla to Tesla coeff
-static constexpr double MILLIT_TO_TESLA = 1000.0;
+//! milligauss to Tesla coeff
+static constexpr double MILLIGAUSS_TO_TESLA = 1.0e-7;
 //! millRad/Sec to Rad/Sec coeff
 static constexpr double MILLIRS_TO_RADSEC = 1.0e-3;
 //! millG to m/s**2 coeff
@@ -123,6 +123,10 @@ public:
     imu_raw_pub = node->create_publisher<sensor_msgs::msg::Imu>("~/data_raw", sensor_qos);
     //! Publish filtered magnetic field data (RAW_IMU / SCALED_IMU / HIGHRES_IMU).
     magn_pub = node->create_publisher<sensor_msgs::msg::MagneticField>("~/mag", sensor_qos);
+    //! Publish the second compass (SCALED_IMU2).
+    magn2_pub = node->create_publisher<sensor_msgs::msg::MagneticField>("~/mag2", sensor_qos);
+    //! Publish the third compass (SCALED_IMU3).
+    magn3_pub = node->create_publisher<sensor_msgs::msg::MagneticField>("~/mag3", sensor_qos);
     //! Publish IMU temperature (HIGHRES_IMU).
     temp_imu_pub = node->create_publisher<sensor_msgs::msg::Temperature>(
       "~/temperature_imu",
@@ -152,6 +156,8 @@ public:
       make_handler(&IMUPlugin::handle_highres_imu),
       make_handler(&IMUPlugin::handle_raw_imu),
       make_handler(&IMUPlugin::handle_scaled_imu),
+      make_handler(&IMUPlugin::handle_scaled_imu2),
+      make_handler(&IMUPlugin::handle_scaled_imu3),
       make_handler(&IMUPlugin::handle_scaled_pressure),
     };
   }
@@ -163,6 +169,8 @@ private:
   rclcpp::Publisher<geometry_msgs::msg::Vector3Stamped>::SharedPtr euler_pub;
   rclcpp::Publisher<sensor_msgs::msg::Imu>::SharedPtr imu_raw_pub;
   rclcpp::Publisher<sensor_msgs::msg::MagneticField>::SharedPtr magn_pub;
+  rclcpp::Publisher<sensor_msgs::msg::MagneticField>::SharedPtr magn2_pub;
+  rclcpp::Publisher<sensor_msgs::msg::MagneticField>::SharedPtr magn3_pub;
   rclcpp::Publisher<sensor_msgs::msg::Temperature>::SharedPtr temp_imu_pub;
   rclcpp::Publisher<sensor_msgs::msg::Temperature>::SharedPtr temp_baro_pub;
   rclcpp::Publisher<sensor_msgs::msg::FluidPressure>::SharedPtr static_press_pub;
@@ -591,7 +599,7 @@ private:
      */
     // [mag_field]
     auto mag_field = ftf::transform_frame_aircraft_baselink<Eigen::Vector3d>(
-      Eigen::Vector3d(imu_raw.xmag, imu_raw.ymag, imu_raw.zmag) * MILLIT_TO_TESLA);
+      Eigen::Vector3d(imu_raw.xmag, imu_raw.ymag, imu_raw.zmag) * MILLIGAUSS_TO_TESLA);
     // [mag_field]
 
     publish_mag(header, mag_field);
@@ -632,9 +640,57 @@ private:
      *  @snippet src/plugins/imu.cpp mag_field
      */
     auto mag_field = ftf::transform_frame_aircraft_baselink<Eigen::Vector3d>(
-      Eigen::Vector3d(imu_raw.xmag, imu_raw.ymag, imu_raw.zmag) * MILLIT_TO_TESLA);
+      Eigen::Vector3d(imu_raw.xmag, imu_raw.ymag, imu_raw.zmag) * MILLIGAUSS_TO_TESLA);
 
     publish_mag(header, mag_field);
+  }
+
+  /**
+   * @brief Publish the compass of a secondary SCALED_IMU message, and nothing else of it.
+   * All zeros is what ArduPilot sends for an IMU that has no compass of its number.
+   */
+  template<class ScaledImu>
+  void publish_secondary_mag(
+    const ScaledImu & imu, rclcpp::Publisher<sensor_msgs::msg::MagneticField> & pub)
+  {
+    if (imu.xmag == 0 && imu.ymag == 0 && imu.zmag == 0) {
+      return;
+    }
+
+    auto mag_msg = sensor_msgs::msg::MagneticField();
+    mag_msg.header = uas->synchronized_header(frame_id, imu.time_boot_ms);
+    tf2::toMsg(
+      ftf::transform_frame_aircraft_baselink<Eigen::Vector3d>(
+        Eigen::Vector3d(imu.xmag, imu.ymag, imu.zmag) * MILLIGAUSS_TO_TESLA),
+      mag_msg.magnetic_field);
+    mag_msg.magnetic_field_covariance = magnetic_cov;
+    pub.publish(mag_msg);
+  }
+
+  /**
+   * @brief Handle SCALED_IMU2 MAVlink message.
+   * Message specification: https://mavlink.io/en/messages/common.html/#SCALED_IMU2
+   * @param msg		Received Mavlink msg
+   * @param imu		SCALED_IMU2 msg
+   */
+  void handle_scaled_imu2(
+    const mavlink::mavlink_message_t * msg [[maybe_unused]],
+    mavlink::common::msg::SCALED_IMU2 & imu, plugin::filter::SystemAndOk filter [[maybe_unused]])
+  {
+    publish_secondary_mag(imu, *magn2_pub);
+  }
+
+  /**
+   * @brief Handle SCALED_IMU3 MAVlink message.
+   * Message specification: https://mavlink.io/en/messages/common.html/#SCALED_IMU3
+   * @param msg		Received Mavlink msg
+   * @param imu		SCALED_IMU3 msg
+   */
+  void handle_scaled_imu3(
+    const mavlink::mavlink_message_t * msg [[maybe_unused]],
+    mavlink::common::msg::SCALED_IMU3 & imu, plugin::filter::SystemAndOk filter [[maybe_unused]])
+  {
+    publish_secondary_mag(imu, *magn3_pub);
   }
 
   /**

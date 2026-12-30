@@ -333,6 +333,13 @@ if(BUILD_TESTING)
     ${mavros_msgs_TARGETS}
   )
 
+  ament_add_gtest(mavros-plugin-imu-mag test/test_imu_mag.cpp)
+  target_link_libraries(mavros-plugin-imu-mag
+    mavros
+    ${mavros_msgs_TARGETS}
+    ${sensor_msgs_TARGETS}
+  )
+
   # Regression test for #2294: plugin sub-nodes must apply process params files.
   ament_add_gtest(mavros-plugin-params-test test/test_plugin_params.cpp)
   target_link_libraries(mavros-plugin-params-test
